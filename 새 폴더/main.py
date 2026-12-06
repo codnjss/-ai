@@ -2,6 +2,7 @@ import os
 import secrets
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, HttpUrl
@@ -59,3 +60,86 @@ def analyze_video(
     if not response.text:
         raise HTTPException(status_code=502, detail="Gemini가 답변을 반환하지 않았어요.")
     return {"answer": response.text}
+
+@app.get("/", include_in_schema=False)
+def study_page():
+    return HTMLResponse("""<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>유튜브 학습</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; padding: 32px 18px; background: #f5f6fa; color: #20263a; font: 16px/1.6 system-ui, sans-serif }
+main { max-width: 680px; margin: auto; padding: clamp(20px, 5vw, 36px); background: white; border: 1px solid #dce0eb; border-radius: 20px }
+h1 { margin-top: 0 }
+label { display: block; font-weight: 650; margin: 16px 0 4px }
+input, textarea, button { font: inherit }
+input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #aeb7cc; border-radius: 8px }
+textarea { resize: vertical }
+button { margin-top: 16px; padding: 10px 18px; border: 0; border-radius: 8px; background: #3d46a8; color: white; cursor: pointer }
+button:disabled { opacity: .65; cursor: wait }
+#answer { white-space: pre-wrap; overflow-wrap: anywhere; border-top: 1px solid #dce0eb; padding-top: 16px }
+</style>
+<main>
+<h1>유튜브 학습</h1>
+<form id="study">
+  <label for="video">공개 유튜브 링크</label>
+  <input id="video" type="url" placeholder="https://www.youtube.com/watch?v=…" required>
+  <label for="question">질문</label>
+  <textarea id="question" rows="3" placeholder="비워두면 핵심 내용과 시간대를 요약해요."></textarea>
+  <label for="key">접속 키 (Render의 ACTION_API_KEY)</label>
+  <input id="key" type="password" autocomplete="off" required>
+  <button type="submit">영상 분석</button>
+</form>
+<p id="status" role="status"></p>
+<section id="answer" aria-label="분석 결과" aria-live="polite" hidden></section>
+</main>
+<script>
+const form = document.querySelector("#study");
+const button = form.querySelector("button");
+const status = document.querySelector("#status");
+const answer = document.querySelector("#answer");
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const key = document.querySelector("#key").value.trim();
+  answer.hidden = true;
+  answer.textContent = "";
+  if (!/^[!-~]+$/.test(key)) {
+    status.textContent = "Render에서 접속 키의 값만 복사해 주세요.";
+    return;
+  }
+
+  button.disabled = true;
+  status.textContent = "영상을 분석하고 있어요. 잠시 기다려 주세요.";
+  try {
+    const response = await fetch("/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify({
+        youtube_url: document.querySelector("#video").value.trim(),
+        question: document.querySelector("#question").value.trim()
+          || "핵심 내용을 요약하고 관련 시간대를 알려줘."
+      }),
+      signal: AbortSignal.timeout(180000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      status.textContent = typeof result.detail === "string"
+        ? result.detail : "서버 요청에 실패했어요 (" + response.status + ").";
+      return;
+    }
+    status.textContent = "";
+    answer.textContent = result.answer;
+    answer.hidden = false;
+  } catch (error) {
+    status.textContent = error.name === "TimeoutError"
+      ? "서버 응답 시간이 초과됐어요. 짧은 공개 영상으로 다시 시도해 주세요."
+      : "서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</html>""")
